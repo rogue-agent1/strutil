@@ -1,135 +1,148 @@
 #!/usr/bin/env python3
-"""strutil - String manipulation Swiss army knife.
-
-One file. Zero deps. Transform text.
+"""strutil - Swiss army knife for string operations. Pipe-friendly.
 
 Usage:
-  strutil.py upper "hello world"        → HELLO WORLD
-  strutil.py lower "HELLO"              → hello
-  strutil.py title "hello world"        → Hello World
-  strutil.py reverse "hello"            → olleh
-  strutil.py count "hello world" l      → 3
-  strutil.py repeat "ha" 3              → hahaha
-  strutil.py pad "hello" 20             → "hello               "
-  strutil.py truncate "long text here" 8 → "long tex…"
-  strutil.py wrap "long text" 40        → word-wrapped
-  strutil.py center "hello" 20          → "       hello        "
-  strutil.py extract "a@b.com" email    → a@b.com
-  strutil.py stats "hello world"        → char/word/line counts
-  echo "text" | strutil.py upper        → pipe support
+    echo "hello world" | strutil.py upper
+    echo "Hello World" | strutil.py snake
+    echo "hello_world" | strutil.py camel
+    echo "text" | strutil.py reverse | strutil.py count
+    strutil.py slug "Hello, World! This is a test"
 """
 
-import argparse
-import re
-import sys
-import textwrap
+import sys, re, hashlib, base64, urllib.parse
 
+def get_input(args):
+    if len(args) > 1:
+        return " ".join(args[1:])
+    return sys.stdin.read().rstrip("\n")
 
-def get_text(args_text: list) -> str:
-    if args_text:
-        return " ".join(args_text)
-    if not sys.stdin.isatty():
-        return sys.stdin.read().rstrip("\n")
-    return ""
+def to_words(s):
+    return re.findall(r'[a-zA-Z0-9]+', s)
 
+COMMANDS = {}
+def cmd(name, doc=""):
+    def wrap(f):
+        COMMANDS[name] = (f, doc)
+        return f
+    return wrap
 
-def cmd_upper(args): print(get_text(args.text).upper())
-def cmd_lower(args): print(get_text(args.text).lower())
-def cmd_title(args): print(get_text(args.text).title())
-def cmd_reverse(args): print(get_text(args.text)[::-1])
-def cmd_len(args): print(len(get_text(args.text)))
+# Case conversions
+@cmd("upper", "UPPERCASE")
+def _(s): return s.upper()
 
-def cmd_count(args):
-    text = get_text([args.text_arg])
-    print(text.count(args.char))
+@cmd("lower", "lowercase")
+def _(s): return s.lower()
 
-def cmd_repeat(args):
-    print(get_text([args.text_arg]) * args.n)
+@cmd("title", "Title Case")
+def _(s): return s.title()
 
-def cmd_pad(args):
-    text = get_text([args.text_arg])
-    side = args.side if hasattr(args, "side") else "right"
-    if side == "right":
-        print(text.ljust(args.width))
-    elif side == "left":
-        print(text.rjust(args.width))
-    else:
-        print(text.center(args.width))
+@cmd("capitalize", "First letter cap")
+def _(s): return s.capitalize()
 
-def cmd_truncate(args):
-    text = get_text([args.text_arg])
-    if len(text) <= args.max:
-        print(text)
-    else:
-        print(text[:args.max-1] + "…")
+@cmd("swap", "sWAP cASE")
+def _(s): return s.swapcase()
 
-def cmd_wrap(args):
-    text = get_text(args.text)
-    print(textwrap.fill(text, width=args.width))
+# Naming conventions
+@cmd("snake", "snake_case")
+def _(s): return "_".join(w.lower() for w in to_words(s))
 
-def cmd_center(args):
-    print(get_text([args.text_arg]).center(args.width))
+@cmd("camel", "camelCase")
+def _(s):
+    words = to_words(s)
+    return words[0].lower() + "".join(w.capitalize() for w in words[1:]) if words else ""
 
-def cmd_extract(args):
-    text = get_text([args.text_arg])
-    patterns = {
-        "email": r'[\w.+-]+@[\w-]+\.[\w.]+',
-        "url": r'https?://[^\s<>"]+',
-        "ip": r'\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}',
-        "phone": r'[\+]?[\d\s\-\(\)]{7,15}',
-        "number": r'-?\d+\.?\d*',
-    }
-    pat = patterns.get(args.pattern)
-    if not pat:
-        print(f"Unknown pattern. Available: {', '.join(patterns)}", file=sys.stderr)
-        return 1
-    for m in re.findall(pat, text):
-        print(m)
+@cmd("pascal", "PascalCase")
+def _(s): return "".join(w.capitalize() for w in to_words(s))
 
-def cmd_stats(args):
-    text = get_text(args.text)
-    lines = text.split("\n")
-    words = text.split()
-    print(f"  Characters: {len(text)}")
-    print(f"  Words:      {len(words)}")
-    print(f"  Lines:      {len(lines)}")
-    print(f"  Sentences:  {len(re.findall(r'[.!?]+', text))}")
-    if words:
-        avg = sum(len(w) for w in words) / len(words)
-        print(f"  Avg word:   {avg:.1f} chars")
+@cmd("kebab", "kebab-case")
+def _(s): return "-".join(w.lower() for w in to_words(s))
 
+@cmd("constant", "CONSTANT_CASE")
+def _(s): return "_".join(w.upper() for w in to_words(s))
+
+@cmd("slug", "url-friendly-slug")
+def _(s): return re.sub(r'[^a-z0-9]+', '-', s.lower()).strip('-')
+
+# Transforms
+@cmd("reverse", "Reverse string")
+def _(s): return s[::-1]
+
+@cmd("trim", "Strip whitespace")
+def _(s): return s.strip()
+
+@cmd("squeeze", "Collapse whitespace")
+def _(s): return re.sub(r'\s+', ' ', s).strip()
+
+@cmd("lines", "Split to lines (on comma/semicolon/pipe)")
+def _(s): return "\n".join(re.split(r'[,;|]\s*', s))
+
+@cmd("join", "Join lines with comma")
+def _(s): return ", ".join(s.splitlines())
+
+@cmd("sort", "Sort lines")
+def _(s): return "\n".join(sorted(s.splitlines()))
+
+@cmd("uniq", "Deduplicate lines")
+def _(s):
+    seen = set()
+    out = []
+    for line in s.splitlines():
+        if line not in seen:
+            seen.add(line)
+            out.append(line)
+    return "\n".join(out)
+
+# Analysis
+@cmd("count", "Character/word/line count")
+def _(s):
+    chars = len(s)
+    words = len(s.split())
+    lines = s.count("\n") + (1 if s else 0)
+    return f"chars: {chars}  words: {words}  lines: {lines}"
+
+@cmd("freq", "Character frequency")
+def _(s):
+    freq = {}
+    for c in s:
+        freq[c] = freq.get(c, 0) + 1
+    return "\n".join(f"  {repr(c):6s} {n}" for c, n in sorted(freq.items(), key=lambda x: -x[1])[:20])
+
+# Encoding
+@cmd("b64e", "Base64 encode")
+def _(s): return base64.b64encode(s.encode()).decode()
+
+@cmd("b64d", "Base64 decode")
+def _(s): return base64.b64decode(s.encode()).decode()
+
+@cmd("urle", "URL encode")
+def _(s): return urllib.parse.quote(s)
+
+@cmd("urld", "URL decode")
+def _(s): return urllib.parse.unquote(s)
+
+@cmd("md5", "MD5 hash")
+def _(s): return hashlib.md5(s.encode()).hexdigest()
+
+@cmd("sha256", "SHA-256 hash")
+def _(s): return hashlib.sha256(s.encode()).hexdigest()
 
 def main():
-    p = argparse.ArgumentParser(description="String manipulation toolkit")
-    sub = p.add_subparsers(dest="cmd")
+    args = sys.argv[1:]
+    if not args or args[0] in ("-h", "--help", "help"):
+        print("strutil — string operations\n")
+        print("Usage: echo 'text' | strutil.py <command>")
+        print("       strutil.py <command> 'text'\n")
+        for name, (_, doc) in sorted(COMMANDS.items()):
+            print(f"  {name:12s} {doc}")
+        return
 
-    for name, fn in [("upper", cmd_upper), ("lower", cmd_lower),
-                      ("title", cmd_title), ("reverse", cmd_reverse),
-                      ("len", cmd_len), ("stats", cmd_stats)]:
-        s = sub.add_parser(name)
-        s.add_argument("text", nargs="*")
-        s.set_defaults(func=fn)
+    name = args[0]
+    if name not in COMMANDS:
+        print(f"Unknown command: {name}. Try: strutil.py help")
+        sys.exit(1)
 
-    s = sub.add_parser("count"); s.add_argument("text_arg"); s.add_argument("char"); s.set_defaults(func=cmd_count)
-    s = sub.add_parser("repeat"); s.add_argument("text_arg"); s.add_argument("n", type=int); s.set_defaults(func=cmd_repeat)
-
-    s = sub.add_parser("pad"); s.add_argument("text_arg"); s.add_argument("width", type=int)
-    s.add_argument("--side", choices=["left", "right", "center"], default="right"); s.set_defaults(func=cmd_pad)
-
-    s = sub.add_parser("truncate"); s.add_argument("text_arg"); s.add_argument("max", type=int); s.set_defaults(func=cmd_truncate)
-
-    s = sub.add_parser("wrap"); s.add_argument("text", nargs="*"); s.add_argument("-w", "--width", type=int, default=72); s.set_defaults(func=cmd_wrap)
-
-    s = sub.add_parser("center"); s.add_argument("text_arg"); s.add_argument("width", type=int); s.set_defaults(func=cmd_center)
-
-    s = sub.add_parser("extract"); s.add_argument("text_arg"); s.add_argument("pattern", choices=["email", "url", "ip", "phone", "number"]); s.set_defaults(func=cmd_extract)
-
-    args = p.parse_args()
-    if not args.cmd:
-        p.print_help()
-        return 1
-    return args.func(args) or 0
-
+    text = get_input(args)
+    print(COMMANDS[name][0](text))
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()
